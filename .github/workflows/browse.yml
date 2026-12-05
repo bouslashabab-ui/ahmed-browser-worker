@@ -150,7 +150,7 @@ jobs:
               'error': r.get('error', ''),
           }
           body = json.dumps(payload).encode()
-          req = urllib.request.Request('https://ahmedbot.bousla-shabab.workers.dev/browser-callback', data=body, headers={'content-type': 'application/json'})
+          req = urllib.request.Request('https://ahmedbot.bousla-shabab.workers.dev/browser-callback', data=body, headers={'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'})
           import time
           for i in range(4):
               try:
