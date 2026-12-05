@@ -1,6 +1,5 @@
 name: browse
 on:
-  push:
   workflow_dispatch:
     inputs:
       url:
@@ -9,6 +8,10 @@ on:
         default: https://example.com
       steps:
         description: what to do on the page
+        required: false
+        default: ""
+      act:
+        description: json action (signup/login) with email/password/name
         required: false
         default: ""
       chat_id:
@@ -32,26 +35,79 @@ jobs:
           cat > b.js <<'JS'
           const { chromium } = require('playwright');
           const fs = require('fs');
+          const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
           (async () => {
             const url = process.argv[2] || 'https://example.com';
+            const actRaw = process.argv[3] || '';
+            let act = null;
+            try { act = actRaw ? JSON.parse(actRaw) : null; } catch (e) { act = null; }
             const b = await chromium.launch();
-            const c = await b.newContext();
+            const c = await b.newContext({ locale: 'ar-EG', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' });
             const p = await c.newPage();
             const t0 = Date.now();
-            let out = { ok: false };
+            let out = { ok: false, stage: 'start' };
+            const fillFirst = async (sels, value, label, filled) => {
+              if (!value) return false;
+              for (const s of sels) {
+                const el = await p.$(s);
+                if (!el) continue;
+                try {
+                  await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+                  await el.fill(value, { timeout: 4000 });
+                  filled.push(label);
+                  return true;
+                } catch (e) {}
+              }
+              return false;
+            };
             try {
               await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
               await p.waitForTimeout(1500);
-              out = {
-                ok: true,
-                url: p.url(),
-                title: await p.title(),
-                ua: await p.evaluate(() => navigator.userAgent),
-                summary: (await p.evaluate(() => document.body.innerText || '')).replace(/\s+/g, ' ').trim().slice(0, 700),
-                ms: Date.now() - t0,
-              };
+              if (act && act.action) {
+                const filled = [];
+                await fillFirst(['input[type=email]', 'input[name*=email i]', 'input[id*=email i]', 'input[name*=mail i]', 'input[autocomplete=username]', 'input[name*=user i]', 'input[id*=user i]'], act.email || '', 'email', filled);
+                if (!filled.length) { try { const first = await p.$('input[type=text]:not([name*=search i])'); if (first) { await first.fill(act.email || '', { timeout: 4000 }); filled.push('first-text'); } } catch (e) {} }
+                await fillFirst(['input[type=password]', 'input[name*=pass i]', 'input[id*=pass i]'], act.password || '', 'password', filled);
+                if (act.action === 'signup') {
+                  await fillFirst(['input[name*=first i]', 'input[id*=first i]'], act.first || '', 'first', filled);
+                  await fillFirst(['input[name*=last i]', 'input[id*=last i]'], act.last || '', 'last', filled);
+                  await fillFirst(['input[name*=name i]:not([name*=user i]):not([name*=company i])', 'input[id*=name i]:not([id*=user i])'], act.name || '', 'name', filled);
+                  const cb = await p.$('input[type=checkbox]');
+                  if (cb) { try { await cb.check({ timeout: 2000 }); filled.push('checkbox'); } catch (e) {} }
+                }
+                let submitted = false;
+                if (act.action === 'signup' && !act.password) {
+                  out = { ok: true, stage: 'need_password', submitted: false, filled, url: p.url(), title: await p.title(), text: '', ms: Date.now() - t0 };
+                  throw { stop: true };
+                }
+                const btnSels = ['button[type=submit]', 'input[type=submit]', 'form button', 'button:has-text("Sign up")', 'button:has-text("Sign in")', 'button:has-text("Log in")', 'button:has-text("Create account")', 'button:has-text("Continue")', 'button:has-text("تسجيل")', 'button:has-text("دخول")', 'button:has-text("إنشاء")'];
+                for (const s of btnSels) {
+                  const el = await p.$(s);
+                  if (!el) continue;
+                  try { await el.click({ timeout: 5000 }); submitted = true; break; } catch (e) {}
+                }
+                if (!submitted) { try { await p.keyboard.press('Enter'); submitted = true; } catch (e) {} }
+                await p.waitForTimeout(4000);
+                const text = clean(await p.evaluate(() => document.body.innerText || '')).slice(0, 1200);
+                let stage = 'done';
+                if (/(captcha|recaptcha|hcaptcha|verify you are human|لست روبوت|أنا لست)/i.test(text)) stage = 'captcha';
+                else if (/(check your (email|inbox)|verify your email|confirmation (email|link)|confirm your email|sent you a (code|link)|رمز التحقق|كود التحقق|تأكيد البريد)/i.test(text)) stage = 'verify';
+                else if (/(already (registered|exists)|invalid|incorrect|wrong password|خطأ|غير صحيح)/i.test(text)) stage = 'error';
+                else if (/(welcome|dashboard|log ?out|sign ?out|my account|حسابي|خروج)/i.test(text)) stage = 'inside';
+                out = { ok: true, stage, submitted, filled, url: p.url(), title: await p.title(), text: text.slice(0, 700), ms: Date.now() - t0 };
+              } else {
+                out = {
+                  ok: true,
+                  stage: 'read',
+                  url: p.url(),
+                  title: await p.title(),
+                  ua: await p.evaluate(() => navigator.userAgent),
+                  summary: clean(await p.evaluate(() => document.body.innerText || '')).slice(0, 700),
+                  ms: Date.now() - t0,
+                };
+              }
             } catch (e) {
-              out = { ok: false, url, error: String(e).slice(0, 300), ms: Date.now() - t0 };
+              if (!(e && e.stop)) out = { ok: false, stage: 'error', url, error: String(e).slice(0, 300), ms: Date.now() - t0 };
             }
             fs.writeFileSync('cookies.json', JSON.stringify(await c.cookies(), null, 1));
             fs.writeFileSync('result.json', JSON.stringify(out, null, 1));
@@ -59,7 +115,7 @@ jobs:
             await b.close();
           })();
           JS
-          node b.js "${{ inputs.url }}"
+          node b.js "${{ inputs.url }}" '${{ inputs.act }}'
       - name: summary
         run: |
           echo '### Browser result' >> $GITHUB_STEP_SUMMARY
@@ -78,12 +134,25 @@ jobs:
           NONCE: ${{ inputs.nonce }}
           CHAT: ${{ inputs.chat_id }}
         run: |
-          node -e '
-          const fs = require("fs");
-          let r = { ok: false, error: "no result" };
-          try { r = JSON.parse(fs.readFileSync("result.json", "utf8")); } catch (e) {}
-          if (!process.env.NONCE) { console.log("no nonce, skipping callback"); process.exit(0); }
-          const body = { nonce: process.env.NONCE, chat_id: process.env.CHAT, ok: r.ok !== false, title: r.title || "", url: r.url || "", summary: r.summary || "", error: r.error || "" };
-          fetch("https://ahmedbot.bousla-shabab.workers.dev/browser-callback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-            .then((x) => x.text()).then((t) => console.log("callback:", t)).catch((e) => console.log("callback error:", e.message));
-          '
+          python3 - "$NONCE" "$CHAT" <<'PY'
+          import json, os, urllib.request
+          r = json.load(open('result.json'))
+          payload = {
+              'nonce': os.environ.get('NONCE', ''),
+              'chat_id': os.environ.get('CHAT', ''),
+              'ok': bool(r.get('ok')),
+              'title': r.get('title', ''),
+              'url': r.get('url', ''),
+              'stage': r.get('stage', ''),
+              'filled': r.get('filled', []),
+              'submitted': r.get('submitted', False),
+              'summary': (r.get('summary') or r.get('text') or '')[:900],
+              'error': r.get('error', ''),
+          }
+          body = json.dumps(payload).encode()
+          req = urllib.request.Request('https://ahmedbot.bousla-shabab.workers.dev/browser-callback', data=body, headers={'content-type': 'application/json'})
+          try:
+              print(urllib.request.urlopen(req, timeout=30).read().decode()[:300])
+          except Exception as e:
+              print('callback failed', e)
+          PY
