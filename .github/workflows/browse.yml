@@ -42,6 +42,12 @@ jobs:
           })();
           JS
           node b.js "${{ inputs.url }}"
+      - name: summary
+        run: |
+          echo '### Browser result' >> $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: browser-result
