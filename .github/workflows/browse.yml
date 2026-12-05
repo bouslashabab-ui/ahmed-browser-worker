@@ -1,0 +1,50 @@
+name: browse
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: target url
+        required: true
+        default: https://example.com
+jobs:
+  browse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm i playwright && npx playwright install --with-deps chromium
+      - name: run browser
+        run: |
+          cat > b.js <<'JS'
+          const { chromium } = require('playwright');
+          const fs = require('fs');
+          (async () => {
+            const url = process.argv[2];
+            const b = await chromium.launch();
+            const c = await b.newContext();
+            const p = await c.newPage();
+            const t0 = Date.now();
+            await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+            await p.waitForTimeout(1500);
+            const out = {
+              ok: true,
+              url: p.url(),
+              title: await p.title(),
+              ua: await p.evaluate(() => navigator.userAgent),
+              h1: await p.evaluate(() => document.querySelector('h1')?.innerText || ''),
+              ms: Date.now() - t0,
+            };
+            fs.writeFileSync('cookies.json', JSON.stringify(await c.cookies(), null, 1));
+            fs.writeFileSync('result.json', JSON.stringify(out, null, 1));
+            console.log('RESULT ' + JSON.stringify(out));
+            await b.close();
+          })();
+          JS
+          node b.js "${{ inputs.url }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-result
+          path: |
+            cookies.json
+            result.json
