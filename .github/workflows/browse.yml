@@ -1,5 +1,6 @@
 name: browse
 on:
+  push:
   workflow_dispatch:
     inputs:
       url:
