@@ -21,7 +21,7 @@ jobs:
           const { chromium } = require('playwright');
           const fs = require('fs');
           (async () => {
-            const url = process.argv[2];
+            const url = process.argv[2] || 'https://example.com';
             const b = await chromium.launch();
             const c = await b.newContext();
             const p = await c.newPage();
