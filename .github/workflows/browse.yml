@@ -7,6 +7,18 @@ on:
         description: target url
         required: true
         default: https://example.com
+      steps:
+        description: what to do on the page
+        required: false
+        default: ""
+      chat_id:
+        description: telegram chat
+        required: false
+        default: ""
+      nonce:
+        description: callback nonce
+        required: false
+        default: ""
 jobs:
   browse:
     runs-on: ubuntu-latest
@@ -26,16 +38,21 @@ jobs:
             const c = await b.newContext();
             const p = await c.newPage();
             const t0 = Date.now();
-            await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-            await p.waitForTimeout(1500);
-            const out = {
-              ok: true,
-              url: p.url(),
-              title: await p.title(),
-              ua: await p.evaluate(() => navigator.userAgent),
-              h1: await p.evaluate(() => document.querySelector('h1')?.innerText || ''),
-              ms: Date.now() - t0,
-            };
+            let out = { ok: false };
+            try {
+              await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+              await p.waitForTimeout(1500);
+              out = {
+                ok: true,
+                url: p.url(),
+                title: await p.title(),
+                ua: await p.evaluate(() => navigator.userAgent),
+                summary: (await p.evaluate(() => document.body.innerText || '')).replace(/\s+/g, ' ').trim().slice(0, 700),
+                ms: Date.now() - t0,
+              };
+            } catch (e) {
+              out = { ok: false, url, error: String(e).slice(0, 300), ms: Date.now() - t0 };
+            }
             fs.writeFileSync('cookies.json', JSON.stringify(await c.cookies(), null, 1));
             fs.writeFileSync('result.json', JSON.stringify(out, null, 1));
             console.log('RESULT ' + JSON.stringify(out));
@@ -55,3 +72,18 @@ jobs:
           path: |
             cookies.json
             result.json
+      - name: callback
+        if: always()
+        env:
+          NONCE: ${{ inputs.nonce }}
+          CHAT: ${{ inputs.chat_id }}
+        run: |
+          node -e '
+          const fs = require("fs");
+          let r = { ok: false, error: "no result" };
+          try { r = JSON.parse(fs.readFileSync("result.json", "utf8")); } catch (e) {}
+          if (!process.env.NONCE) { console.log("no nonce, skipping callback"); process.exit(0); }
+          const body = { nonce: process.env.NONCE, chat_id: process.env.CHAT, ok: r.ok !== false, title: r.title || "", url: r.url || "", summary: r.summary || "", error: r.error || "" };
+          fetch("https://ahmedbot.bousla-shabab.workers.dev/browser-callback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+            .then((x) => x.text()).then((t) => console.log("callback:", t)).catch((e) => console.log("callback error:", e.message));
+          '
